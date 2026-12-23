@@ -146,9 +146,9 @@ def main():
             return finish(job, "no_speech")
         log("{} captions created".format(len(cues)))
         progress(70)
-        outcome = caption_video(job, info, cues, work_dir)
+        outcome = "srt" if job["mode"] == "srt" else caption_video(job, info, cues, work_dir)
 
-    if job["save_srt"] or outcome == "srt_only":
+    if job["save_srt"] or outcome in ("srt", "srt_only"):
         with open(job["srt_file"], "w", encoding="utf-8") as f:
             f.write(captions.to_srt(cues))
     progress(100)

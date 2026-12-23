@@ -4,7 +4,7 @@
         2
     ],
     "defer_dependency_install": true,
-    "description": "Captain Caption reporting for duty! Detects the spoken language, creates timestamp-accurate English captions (translating when needed) and burns them into the video. Runs entirely on the CPU with Parakeet TDT 0.6B v3, Canary 1B v2 and Whisper large-v3. Processed files are marked and never captioned twice.",
+    "description": "Captain Caption reporting for duty! Detects the spoken language, creates timestamp-accurate English captions (translating when needed) and burns them into the video, adds them as a subtitle track or saves them as .srt. Runs entirely on the CPU with Parakeet TDT 0.6B v3, Canary 1B v2 and Whisper large-v3. Processed files are marked and never captioned twice.",
     "icon": "",
     "id": "captain_caption",
     "name": "Captain Caption",
@@ -18,5 +18,5 @@
         "on_postprocessor_task_results": 90
     },
     "tags": "subtitle,captions,ffmpeg,library file test,worker",
-    "version": "1.0.0"
+    "version": "1.1.0"
 }

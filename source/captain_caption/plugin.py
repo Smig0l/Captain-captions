@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 
+from unmanic.libs.library import Library
 from unmanic.libs.unplugins.settings import PluginSettings
 
 from captain_caption.lib import media
@@ -20,7 +21,7 @@ logger = logging.getLogger("Unmanic.Plugin.captain_caption")
 
 RESULT_FILE = "captain_caption.result.json"
 SRT_FILE = "captain_caption.srt"
-UNCHANGED = ("no_speech", "no_audio", "already_done", "srt_only")     # outcomes that leave the video as it is
+UNCHANGED = ("no_speech", "no_audio", "already_done", "srt_only", "srt")     # outcomes that leave the video as it is
 
 
 def _select(label, options, **extra):
@@ -37,6 +38,7 @@ class Settings(PluginSettings):
         "quality":             "high",
         "preset":              "medium",
         "save_srt":            False,
+        "output_dir":          "",
         "skip_english_subs":   False,
         "video_codecs":        "",
         "extensions":          "mkv,mp4,m4v,mov,webm,avi,wmv,flv,ts,m2ts,mpg,mpeg",
@@ -53,6 +55,9 @@ class Settings(PluginSettings):
         burn_only = {"sub_setting": True}
         if self.get_setting("mode") != "burn":
             burn_only["display"] = "hidden"
+        srt_option = {"label": "Also save an .en.srt file next to the video"}
+        if self.get_setting("mode") == "srt":
+            srt_option["display"] = "hidden"
         self.form_settings = {
             "transcription_model": _select("Model for English speech", [
                 ("parakeet", "Parakeet TDT 0.6B v3 - fastest, most precise timing (recommended)"),
@@ -64,7 +69,8 @@ class Settings(PluginSettings):
             ]),
             "mode":                _select("Captions", [
                 ("burn", "Burn into the picture (falls back to a subtitle track when impossible)"),
-                ("embed", "Add as a subtitle track (no re-encoding)"),
+                ("embed", "Do not burn: add as a subtitle track (no re-encoding)"),
+                ("srt", "Do not burn: only save an .en.srt file, leave the video untouched"),
             ]),
             "caption_size":        _select("Text size", [
                 ("small", "Small"), ("medium", "Medium"), ("large", "Large")], **burn_only),
@@ -74,7 +80,9 @@ class Settings(PluginSettings):
             "preset":              _select("Encoding speed", [
                 ("slow", "Slow (smaller files)"), ("medium", "Medium"), ("fast", "Fast"),
                 ("veryfast", "Very fast (larger files)")], **burn_only),
-            "save_srt":            {"label": "Also save an .en.srt file next to the video"},
+            "save_srt":            srt_option,
+            "output_dir":          {"label": "Output folder (empty = same folder as the source, replacing it)",
+                                    "input_type": "browse_directory"},
             "skip_english_subs":   {"label": "Skip videos that already contain an English subtitle track"},
             "video_codecs":        {"label": "Only process these video codecs, e.g. h265 or h265,h264 (empty = all)"},
             "extensions":          {"label": "File extensions to process (comma separated)"},
@@ -86,6 +94,24 @@ class Settings(PluginSettings):
 
 def _history(settings):
     return media.History(settings.get_profile_directory())
+
+
+def _known_status(settings, path):
+    """How this file was finished earlier, or None if there is (still) something to do."""
+    status = _history(settings).get(path)
+    # An .srt made on request does not stand in the way of burning or embedding chosen later.
+    return None if status == "srt" and settings.get_setting("mode") != "srt" else status
+
+
+def _destination(settings, library_id, source):
+    """Final path of the result. A separate output folder mirrors the library's subfolders."""
+    folder = settings.get_setting("output_dir").strip()
+    if not folder:
+        return source
+    relative = os.path.relpath(source, Library(library_id).get_path())
+    if relative.startswith(".."):
+        relative = os.path.basename(source)
+    return os.path.normpath(os.path.join(folder, relative))
 
 
 def _threads(value):
@@ -120,7 +146,7 @@ def on_library_management_file_test(data):
         return
 
     history = _history(settings)
-    if history.get(path):
+    if _known_status(settings, path):
         return
     try:
         info = media.probe(path)
@@ -145,7 +171,7 @@ def on_worker_process(data):
 
     # Another plugin in the flow may have queued a file this one has already dealt with. Pass the
     # known status on, so the file is remembered again if that plugin changes it.
-    status = _history(settings).get(original) if os.path.exists(original) else None
+    status = _known_status(settings, original) if os.path.exists(original) else None
     if status:
         cache = os.path.dirname(os.path.abspath(data["file_out"]))
         os.makedirs(cache, exist_ok=True)
@@ -156,6 +182,11 @@ def on_worker_process(data):
     if not _wanted(settings, media.probe(original if os.path.exists(original) else source)):
         data["worker_log"].append("\nCaptain Caption: file does not match the configured filters, skipping\n")
         return
+
+    destination = _destination(settings, data.get("library_id"), original)
+    if (destination != original and settings.get_setting("mode") != "srt" and os.path.exists(destination)
+            and not media.is_marked(media.probe(destination))):
+        raise RuntimeError("'{}' already exists and was not made by this plugin".format(destination))
 
     cache = os.path.dirname(os.path.abspath(data["file_out"]))
     profile = settings.get_profile_directory()
@@ -174,13 +205,25 @@ def on_worker_process(data):
 
 
 def on_postprocessor_file_movement(data):
-    """Leave the source untouched when nothing changed, instead of overwriting it with its own copy."""
+    """
+    Send the result to the output folder if one is set. Leave the source untouched when nothing
+    changed, instead of overwriting it with its own copy.
+    """
     source = (data.get("source_data") or {}).get("abspath")
     result = _read_result(data.get("file_in"))
     if (result.get("status") in UNCHANGED
             and filecmp.cmp(source, data["file_in"], shallow=False)):
         data["run_default_file_copy"] = False
         data["remove_source_file"] = False
+    elif result.get("status") in ("burned", "embedded"):
+        settings = Settings(library_id=data.get("library_id"))
+        destination = _destination(settings, data.get("library_id"), source)
+        if destination != source:
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            data["copy_file"] = True
+            data["file_out"] = destination
+            data["run_default_file_copy"] = False
+            data["remove_source_file"] = False
 
 
 def _save_srt(cache_file, video):
@@ -189,14 +232,15 @@ def _save_srt(cache_file, video):
         return
     base = os.path.splitext(video)[0]
     target = base + ".en.srt"
-    if os.path.exists(target):
+    if os.path.exists(target) and not filecmp.cmp(captions, target, shallow=False):
         target = base + ".ai.en.srt"      # never overwrite somebody's own subtitles
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.copyfile(captions, target)
     logger.info("Saved captions to '%s'", target)
 
 
 def on_postprocessor_task_results(data):
-    """After the source was replaced: save the SRT and remember the file."""
+    """After the result is in place: save the SRT and remember the files."""
     if not data.get("task_processing_success") or not data.get("file_move_processes_success"):
         return
     cache_file = data.get("final_cache_path")
@@ -205,8 +249,9 @@ def on_postprocessor_task_results(data):
         return
     source = (data.get("source_data") or {}).get("abspath")
     videos = [p for p in data.get("destination_files") or [source] if p and os.path.exists(p)]
-    history = _history(Settings(library_id=data.get("library_id")))
-    for path in videos:
+    settings = Settings(library_id=data.get("library_id"))
+    history = _history(settings)
+    # With an output folder the source stays, unmarked, in the library: remember it as well.
+    for path in {*videos, *([source] if os.path.exists(source) else [])}:
         history.set(path, result["status"])
-    if videos:
-        _save_srt(cache_file, videos[-1])
+    _save_srt(cache_file, _destination(settings, data.get("library_id"), source))

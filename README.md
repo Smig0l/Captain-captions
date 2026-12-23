@@ -16,6 +16,20 @@ scan library → pick a video → extract audio → detect language → English 
 
 Needs Linux (the official Docker image is fine), about 5 GB of disk for the models and about 4 GB of free RAM.
 
+## Captions and output
+
+*Captions* setting:
+
+| Choice | Video |
+|---|---|
+| Burn into the picture (default) | Re-encoded, captions always visible |
+| Subtitle track | Not re-encoded, captions can be switched off |
+| Only an `.en.srt` file | Untouched |
+
+*Output folder*: empty (default) means the source's own folder, so the result replaces the source. With another folder, results go there under the same name and subfolders, and the source is kept. A file already there that this plugin did not make is never overwritten; the task fails instead.
+
+If you first choose only `.srt` and later switch to burning or a subtitle track, those files are processed again.
+
 ## Models
 
 | Speech | Text | Timing |
