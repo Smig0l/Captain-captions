@@ -40,6 +40,7 @@ class Settings(PluginSettings):
         "save_srt":            False,
         "output_dir":          "",
         "skip_english_subs":   False,
+        "titles":              "",
         "video_codecs":        "",
         "extensions":          "mkv,mp4,m4v,mov,webm,avi,wmv,flv,ts,m2ts,mpg,mpeg",
         "model_dir":           "",
@@ -84,6 +85,9 @@ class Settings(PluginSettings):
             "output_dir":          {"label": "Output folder (empty = same folder as the source, replacing it)",
                                     "input_type": "browse_directory"},
             "skip_english_subs":   {"label": "Skip videos that already contain an English subtitle track"},
+            "titles":              {"label": "Only process these titles, one per line, * and ? are wildcards, "
+                                             "e.g. *matrix* or Breaking Bad/* (empty = all)",
+                                    "input_type": "textarea"},
             "video_codecs":        {"label": "Only process these video codecs, e.g. h265 or h265,h264 (empty = all)"},
             "extensions":          {"label": "File extensions to process (comma separated)"},
             "model_dir":           {"label": "Folder for downloaded models (empty = Unmanic's config folder)",
@@ -103,15 +107,23 @@ def _known_status(settings, path):
     return None if status == "srt" and settings.get_setting("mode") != "srt" else status
 
 
+def _relative(library_id, path):
+    """Path inside the library, or just the file name for a file from elsewhere."""
+    relative = os.path.relpath(path, Library(library_id).get_path())
+    return os.path.basename(path) if relative.startswith("..") else relative
+
+
+def _title_wanted(settings, library_id, path):
+    patterns = settings.get_setting("titles")
+    return not patterns.strip() or media.title_allowed(_relative(library_id, path), patterns)
+
+
 def _destination(settings, library_id, source):
     """Final path of the result. A separate output folder mirrors the library's subfolders."""
     folder = settings.get_setting("output_dir").strip()
     if not folder:
         return source
-    relative = os.path.relpath(source, Library(library_id).get_path())
-    if relative.startswith(".."):
-        relative = os.path.basename(source)
-    return os.path.normpath(os.path.join(folder, relative))
+    return os.path.normpath(os.path.join(folder, _relative(library_id, source)))
 
 
 def _threads(value):
@@ -143,6 +155,8 @@ def on_library_management_file_test(data):
     settings = Settings(library_id=data.get("library_id"))
     allowed = {e.strip().lower().lstrip(".") for e in settings.get_setting("extensions").split(",") if e.strip()}
     if os.path.splitext(path)[1][1:].lower() not in allowed:
+        return
+    if not _title_wanted(settings, data.get("library_id"), path):
         return
 
     history = _history(settings)
@@ -179,7 +193,8 @@ def on_worker_process(data):
             json.dump({"status": status if status in UNCHANGED else "already_done"}, f)
         return
     # The filters describe the source file, not what an earlier plugin in the flow made of it.
-    if not _wanted(settings, media.probe(original if os.path.exists(original) else source)):
+    if not _title_wanted(settings, data.get("library_id"), original) or not _wanted(
+            settings, media.probe(original if os.path.exists(original) else source)):
         data["worker_log"].append("\nCaptain Caption: file does not match the configured filters, skipping\n")
         return
 

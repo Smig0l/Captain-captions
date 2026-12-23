@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import unicodedata
 
 # Written to the "comment" tag, the one global tag nearly every container keeps.
 MARKER = "[unmanic:captain_caption]"
@@ -80,6 +81,26 @@ def codec_allowed(info, codecs):
     wanted = {c.strip().lower() for c in codecs.split(",") if c.strip()}
     video = main_video(info)[1] or {}
     return not wanted or video.get("codec_name") in {CODEC_ALIASES.get(c, c) for c in wanted}
+
+
+def title_allowed(relative_path, patterns):
+    """
+    patterns: one per line, * = anything, ? = one character, case ignored; empty allows everything.
+    Compared with the file name, with or without extension, or with the path inside the library
+    when the pattern contains a slash. Brackets are literal: "[1080p]" is common in file names.
+    """
+    def normal(text):
+        return unicodedata.normalize("NFC", text).casefold()
+
+    path = normal(relative_path.replace(os.sep, "/"))
+    name = path.rsplit("/", 1)[-1]
+    wanted = [normal(p.strip()) for p in patterns.splitlines() if p.strip()]
+    for pattern in wanted:
+        regex = re.escape(pattern.lstrip("/")).replace(r"\*", ".*").replace(r"\?", ".")
+        subject = path if "/" in pattern else name
+        if any(re.fullmatch(regex, s, re.DOTALL) for s in (subject, os.path.splitext(subject)[0])):
+            return True
+    return not wanted
 
 
 def has_english_subtitles(info):

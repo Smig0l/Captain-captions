@@ -18,5 +18,5 @@
         "on_postprocessor_task_results": 90
     },
     "tags": "subtitle,captions,ffmpeg,library file test,worker",
-    "version": "1.1.0"
+    "version": "1.2.0"
 }

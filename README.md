@@ -48,6 +48,17 @@ Models are stored in `<Unmanic config>/.unmanic/userdata/captain_caption/models`
 
 **By codec, built in.** *Only process these video codecs*: `h265` processes only H.265/HEVC; `h265,h264` both; empty means all. *File extensions to process* works the same way.
 
+**By title, built in.** *Only process these titles*, one pattern per line; a file needs to match one of them, empty means all. Upper and lower case are the same, `*` is anything, `?` is one character, and `[ ]` are ordinary characters.
+
+| Pattern | Matches |
+|---|---|
+| `*matrix*` | every file with "matrix" in its name |
+| `The Office S0?E*` | The Office, seasons 1 to 9 |
+| `Breaking Bad/*` | everything in the library's `Breaking Bad` folder |
+| `matrix` | only a file named exactly "matrix", with any extension |
+
+A pattern with a `/` is compared with the path inside the library, any other with the file name. Codec, extension and title filters must all agree.
+
 **By anything else, with the official plugins** (Settings → Plugins): *Limit library search by file extension*, *Ignore files under size*, *Ignore video files under resolution limit*, *Path Ignore*. None of them can select "only H.265", which is why that filter is built in.
 
 In the library's plugin flow, under *Library Management - File test*, put those filters **above** Captain Caption and leave options such as "add all matching files" **off**. Unmanic stops at the first plugin that says yes or no.
